@@ -15,10 +15,14 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 
 | Row | What it does |
 |---|---|
+| `display=1` | pause menu default on first launch: display |
 | `DM_VK_CB_DRAWS=0` | split the frame into command buffers every N draws (128), only before passes with a new depth image; `0` = never |
 | `DM_VK_ASYNC_PIPE=0` | 0 = new pipelines are built on the replay thread, not in the background |
 | `DM_YIELD_BACKOFF=0` | back off after this many ms of repeated yields (ms[:start ms]); 0 = plain spin |
 | `DM_LAN=1` | local wireless play over the LAN (ldn): 1 = on, for a game whose profile sets it (the pause menu's Multiplayer tab; Local Play starts on unless the player … |
+| `DM_MATCH_DISPLAY=1` | 1 = dynamically patch supported games' resolution table at launch to match the device's display aspect ratio (0 = keep original 16:9 targets) |
+| `DM_UI_THEME=nookphone` | overlay UI palette name: unset keeps the default nx2android palette; "lumiose" selects pale panels, indigo controls, lime and cyan accents; "nookphone" selects … |
+| `DM_SHADER_PREP=1` | 1 = skippable and resumable first-run shader and compute pipeline warm-up before starting the game (shader_prep_android.c) |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->

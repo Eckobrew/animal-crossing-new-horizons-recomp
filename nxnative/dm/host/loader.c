@@ -621,28 +621,38 @@ static void module_slack(module_t *m) { (void)m; }
 #include <android/native_window.h>
 extern ANativeWindow *dm_front_window(void);
 static void apply_dynamic_display(module_t *m) {
-    if (strcmp(m->name, "main") || strcmp(m->build_id, "ff1d1c05670db6021c85b624a710b963")) return;
+    if (strcmp(m->name, "main")) return;
     const char *e = getenv("DM_MATCH_DISPLAY");
-    if (e && !strcmp(e, "0")) { LOG("[res] ACNH dynamic display: off (DM_MATCH_DISPLAY=0)"); return; }
+    if (e && !strcmp(e, "0")) { LOG("[res] dynamic display: off (DM_MATCH_DISPLAY=0)"); return; }
     ANativeWindow *w = dm_front_window();
     int rw = w ? ANativeWindow_getWidth(w) : 0, rh = w ? ANativeWindow_getHeight(w) : 0;
-    if (rw <= 0 || rh <= 0) { LOG("[res] ACNH dynamic display: no window size yet, keeping defaults"); return; }
+    if (rw <= 0 || rh <= 0) { LOG("[res] dynamic display: no window size yet, keeping defaults"); return; }
     int dw = rw >= rh ? rw : rh, dh = rw >= rh ? rh : rw;
     double ar = (double)dw / (double)dh;
     if (ar < 1.25) ar = 1.25;
     if (ar > 3.6) ar = 3.6;
-    // ACNH 3.0.3 resolution table at main+0x4076728: [1]=1280x720 (handheld), [3]=1920x1080 (docked).
-    const uint64_t off_hh = 0x4076730, off_dk = 0x4076740;
-    if (off_dk + 8 > m->size) return;
-    float *hh = (float *)(m->base + off_hh), *dk = (float *)(m->base + off_dk);
-    if (hh[0] != 1280.0f || hh[1] != 720.0f || dk[0] != 1920.0f || dk[1] != 1080.0f) {
-        LOG("[RED] [res] ACNH dynamic display: table mismatch (hh=%.0fx%.0f dk=%.0fx%.0f), leaving untouched", hh[0], hh[1], dk[0], dk[1]);
-        return;
+    // Per-build offsets and expected values come only from the compiled profile.
+#ifdef DM_GAME_DISPLAY
+    enum { WIDTH_I32, WIDTH_F32, INVERSE_F32, ASPECT_F32 };
+    static const struct { const char *build, *what; int kind; size_t offset; int original, height; } rows[] = { DM_GAME_DISPLAY };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        if (strcmp(m->build_id, rows[i].build) || m->size < 4 || rows[i].offset > m->size - 4) continue;
+        void *p = m->base + rows[i].offset;
+        int width = ((int)(rows[i].height * ar + 1.0)) & ~1;
+        if (rows[i].kind == WIDTH_I32) {
+            int32_t value; memcpy(&value, p, 4);
+            if (value == rows[i].original) { value = width; memcpy(p, &value, 4); }
+        } else {
+            float value; memcpy(&value, p, 4);
+            float expected = rows[i].kind == INVERSE_F32 ? 1.0f / rows[i].original : (float)rows[i].original;
+            if ((rows[i].kind == ASPECT_F32 && value > 1.777f && value < 1.779f) || value == expected) {
+                value = rows[i].kind == ASPECT_F32 ? (float)ar : rows[i].kind == INVERSE_F32 ? 1.0f / width : (float)width;
+                memcpy(p, &value, 4);
+            }
+        }
     }
-    int hh_w = ((int)(720.0 * ar + 1.0)) & ~1, dk_w = ((int)(1080.0 * ar + 1.0)) & ~1;
-    hh[0] = (float)hh_w; hh[1] = 720.0f;
-    dk[0] = (float)dk_w; dk[1] = 1080.0f;
-    LOG("[res] ACNH dynamic display: handheld=%dx720 docked=%dx1080 (device %dx%d, ar=%.4f)", hh_w, dk_w, dw, dh, ar);
+#endif
+
 }
 #else
 static void apply_dynamic_display(module_t *m) { (void)m; }
