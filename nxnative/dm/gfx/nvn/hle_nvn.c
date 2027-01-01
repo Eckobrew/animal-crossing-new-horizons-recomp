@@ -341,9 +341,34 @@ static void log_layout(const tex_builder_t *b, const nvn_texlayout *L) {
             b->d.width, b->d.height, b->d.depth, b->d.levels, b->d.format, b->d.target, b->layout[0], b->layout[1], b->layout[2],
             b->layout[3], b->layout[4], b->layout[5], b->layout[6], b->layout[7], L->tileH, L->size);
 }
+#ifdef __ANDROID__
+#include <android/native_window.h>
+extern ANativeWindow *dm_front_window(void);
+static void match_display_widen(nvn_texdesc *d, int has_layout, int has_pkg) {
+    if (has_layout || has_pkg || d->target != NVN_TEXTURE_TARGET_2D || d->levels != 1 || d->depth != 1) return;
+    if (!(d->flags & 1)) return;   // NVN_TEXTURE_FLAGS_DISPLAY_BIT only
+    if (!((d->width == 1920 && d->height == 1080) || (d->width == 1280 && d->height == 720))) return;
+    const char *e = getenv("DM_MATCH_DISPLAY");
+    if (e && !strcmp(e, "0")) return;
+    ANativeWindow *w = dm_front_window();
+    int rw = w ? ANativeWindow_getWidth(w) : 0, rh = w ? ANativeWindow_getHeight(w) : 0;
+    if (rw <= 0 || rh <= 0) return;
+    int dw = rw >= rh ? rw : rh, dh = rw >= rh ? rh : rw;
+    double ar = (double)dw / (double)dh;
+    if (ar < 1.25) ar = 1.25;
+    if (ar > 3.6) ar = 3.6;
+    uint32_t nw = (uint32_t)(((int)((double)d->height * ar + 1.0)) & ~1);
+    if (nw != d->width) d->width = nw;
+}
+#else
+static void match_display_widen(nvn_texdesc *d, int has_layout, int has_pkg) { (void)d; (void)has_layout; (void)has_pkg; }
+#endif
+
 NVN(nvnTextureBuilderGetStorageSize, size_t, const NVNtextureBuilder *b) {
-    nvn_texlayout L; nvn_tex_layout(&((const tex_builder_t *)b)->d, &L);
-    if (!L.bpb) LOG("[RED] TextureBuilderGetStorageSize unknown format %#x", ((const tex_builder_t *)b)->d.format);
+    nvn_texdesc d = ((const tex_builder_t *)b)->d;
+    match_display_widen(&d, ((const tex_builder_t *)b)->has_layout, ((const tex_builder_t *)b)->pkg_data != NULL);
+    nvn_texlayout L; nvn_tex_layout(&d, &L);
+    if (!L.bpb) LOG("[RED] TextureBuilderGetStorageSize unknown format %#x", d.format);
     log_layout((const tex_builder_t *)b, &L);
     return L.size;
 }
@@ -518,6 +543,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     memset(o, 0, sizeof *o);
     o->magic = MAGIC('T', 'E', 'X', 0); o->d = s->d; o->pool = s->pool; o->off = s->off;
     o->has_layout = s->has_layout; o->has_pkg_data = s->pkg_data != NULL; memcpy(o->layout, s->layout, 8); o->set_swz = s->set_swz; o->stencil = s->stencil; o->swz = s->swz;
+    match_display_widen(&o->d, o->has_layout, o->has_pkg_data);
     nvn_tex_layout(&o->d, &o->L);
     o->mem = s->pool && s->pool->mem ? s->pool->mem + s->off : NULL;
     o->serial = nvn_new_serial(); mtl_tex_init(o);

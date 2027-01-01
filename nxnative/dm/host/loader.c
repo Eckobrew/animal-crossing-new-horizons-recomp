@@ -617,6 +617,37 @@ static void module_slack(module_t *m) { (void)m; }
 // Seals [0, text_end) read-only+execute. A tiny module can start its data on the page its text ends on (16 KB pages): the LEGO Harry Potter Collection launcher's main
 // (010052A00B5D2000) has text to 0xbb8 and data from 0x3000, so a sealed page made its first relocation fault (SIGSEGV at main+0x3000 in relocate). That one page
 // stays writable and executable; a module whose data begins on a page of its own is sealed as before
+#ifdef __ANDROID__
+#include <android/native_window.h>
+extern ANativeWindow *dm_front_window(void);
+static void apply_dynamic_display(module_t *m) {
+    if (strcmp(m->name, "main") || strcmp(m->build_id, "ff1d1c05670db6021c85b624a710b963")) return;
+    const char *e = getenv("DM_MATCH_DISPLAY");
+    if (e && !strcmp(e, "0")) { LOG("[res] ACNH dynamic display: off (DM_MATCH_DISPLAY=0)"); return; }
+    ANativeWindow *w = dm_front_window();
+    int rw = w ? ANativeWindow_getWidth(w) : 0, rh = w ? ANativeWindow_getHeight(w) : 0;
+    if (rw <= 0 || rh <= 0) { LOG("[res] ACNH dynamic display: no window size yet, keeping defaults"); return; }
+    int dw = rw >= rh ? rw : rh, dh = rw >= rh ? rh : rw;
+    double ar = (double)dw / (double)dh;
+    if (ar < 1.25) ar = 1.25;
+    if (ar > 3.6) ar = 3.6;
+    // ACNH 3.0.3 resolution table at main+0x4076728: [1]=1280x720 (handheld), [3]=1920x1080 (docked).
+    const uint64_t off_hh = 0x4076730, off_dk = 0x4076740;
+    if (off_dk + 8 > m->size) return;
+    float *hh = (float *)(m->base + off_hh), *dk = (float *)(m->base + off_dk);
+    if (hh[0] != 1280.0f || hh[1] != 720.0f || dk[0] != 1920.0f || dk[1] != 1080.0f) {
+        LOG("[RED] [res] ACNH dynamic display: table mismatch (hh=%.0fx%.0f dk=%.0fx%.0f), leaving untouched", hh[0], hh[1], dk[0], dk[1]);
+        return;
+    }
+    int hh_w = ((int)(720.0 * ar + 1.0)) & ~1, dk_w = ((int)(1080.0 * ar + 1.0)) & ~1;
+    hh[0] = (float)hh_w; hh[1] = 720.0f;
+    dk[0] = (float)dk_w; dk[1] = 1080.0f;
+    LOG("[res] ACNH dynamic display: handheld=%dx720 docked=%dx1080 (device %dx%d, ar=%.4f)", hh_w, dk_w, dw, dh, ar);
+}
+#else
+static void apply_dynamic_display(module_t *m) { (void)m; }
+#endif
+
 static void seal_text(module_t *m) {
     uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
     if (m->data_off && m->data_off < rx) {
@@ -642,7 +673,7 @@ static void map_image(module_t *m, const char *dir) {
         uint8_t *a = mmap(NULL, pre + m->size + MODULE_SLACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre; module_slack(m);
-        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); revert_cuts(m, dir); install_key_page(m);
+        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - fl); free(raw); revert_cuts(m, dir); apply_dynamic_display(m); install_key_page(m);
         seal_text(m);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
         if (pre > m->patch_len && mprotect(a + m->patch_len, pre - m->patch_len, PROT_NONE)) die("%s mprotect gap", m->name);
@@ -652,7 +683,7 @@ static void map_image(module_t *m, const char *dir) {
     m->base = mmap(NULL, m->size + MODULE_SLACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
     module_slack(m);
-    memcpy(m->base, raw, sz); free(raw); revert_cuts(m, dir); install_key_page(m);
+    memcpy(m->base, raw, sz); free(raw); revert_cuts(m, dir); apply_dynamic_display(m); install_key_page(m);
     seal_text(m);
     uint64_t po = m->patch_off & ~0x3FFFull;
     if (mprotect(m->base + po, m->size - po, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
